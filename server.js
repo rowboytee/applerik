@@ -12,6 +12,7 @@ const GITHUB_BRANCH = 'data';
 
 let cachedServers = null;
 let lastGithubSha = null;
+let lastSubTxtSha = null;
 
 async function githubApi(endpoint, options = {}) {
   const url = `https://api.github.com/repos/${GITHUB_REPO}${endpoint}`;
@@ -103,6 +104,33 @@ async function saveServersAsync(list) {
     } else {
       console.error('GitHub save failed:', put.status, await put.text());
       lastGithubSha = null;
+    }
+
+    // Also write instant never-sleeping sub.txt (Base64 subscription) to branch 'data'
+    if (!lastSubTxtSha) {
+      const curSub = await githubApi(`/contents/sub.txt?ref=${GITHUB_BRANCH}`);
+      if (curSub.ok) {
+        const curSubJson = await curSub.json();
+        lastSubTxtSha = curSubJson.sha;
+      }
+    }
+    const plainUris = list.map((s) => s.rawUri).join('\n');
+    const subB64 = Buffer.from(plainUris, 'utf8').toString('base64');
+    const subBody = {
+      message: `Update sub.txt (${list.length})`,
+      content: Buffer.from(subB64, 'utf8').toString('base64'),
+      branch: GITHUB_BRANCH
+    };
+    if (lastSubTxtSha) subBody.sha = lastSubTxtSha;
+    const putSub = await githubApi('/contents/sub.txt', {
+      method: 'PUT',
+      body: JSON.stringify(subBody)
+    });
+    if (putSub.ok) {
+      const subRes = await putSub.json();
+      lastSubTxtSha = subRes.content && subRes.content.sha;
+    } else {
+      lastSubTxtSha = null;
     }
   } catch (e) {
     console.error('GitHub save error:', e.message);
@@ -378,7 +406,18 @@ const server = http.createServer(async (req, res) => {
   res.end('Not found');
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, '0.0.0.0', async () => {
   console.log(`NetGuard Admin Panel running at http://localhost:${PORT}`);
   console.log(`Subscription URL for app: http://localhost:${PORT}/sub`);
+  if (GITHUB_TOKEN) {
+    try {
+      const existing = await loadServersAsync();
+      if (existing.length > 0) {
+        const checkSub = await githubApi(`/contents/sub.txt?ref=${GITHUB_BRANCH}`);
+        if (!checkSub.ok) {
+          await saveServersAsync(existing);
+        }
+      }
+    } catch {}
+  }
 });
