@@ -169,11 +169,11 @@ const server = http.createServer(async (req, res) => {
   }
 
   // Subscription endpoint for the Android app (Happ/Inci/v2rayNG compatible)
+  // Always returns ALL servers in the panel because whitelist-bypass relays may block US/Render IPs
+  // while working great from her mobile carrier — the phone itself pings & picks the fastest!
   if (req.method === 'GET' && pathname === '/sub') {
     const servers = loadServers();
-    const online = servers.filter((s) => s.status === 'online');
-    const activeList = online.length > 0 ? online : servers.filter((s) => s.status !== 'offline');
-    const plain = activeList.map((s) => s.rawUri).join('\n');
+    const plain = servers.map((s) => s.rawUri).join('\n');
     const isRaw = parsedUrl.searchParams.get('raw') === '1';
     const payload = isRaw ? plain : Buffer.from(plain, 'utf8').toString('base64');
     res.writeHead(200, {
