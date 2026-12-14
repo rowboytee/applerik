@@ -288,10 +288,18 @@ const server = http.createServer(async (req, res) => {
       let newNodes = [];
       let lastPreview = '';
       if (input.startsWith('http://') || input.startsWith('https://')) {
-        const userAgents = ['v2rayNG/1.8.5', 'Happ/2.0', 'HiddifyNext/2.0.5', 'ClashMeta'];
+        const userAgents = ['Happ/2.0', 'v2rayNG/1.8.5', 'HiddifyNext/2.0.5', 'ClashMeta'];
+        const stableHwid = crypto.createHash('sha256').update(GITHUB_REPO).digest('hex').slice(0, 32);
         for (const ua of userAgents) {
           const resp = await fetch(input, {
-            headers: { 'User-Agent': ua, 'Accept': '*/*' },
+            headers: {
+              'User-Agent': ua,
+              'Accept': '*/*',
+              'x-hwid': stableHwid,
+              'x-device-os': 'Android',
+              'x-ver-os': '15',
+              'x-device-model': 'SM-S938B'
+            },
             redirect: 'follow'
           });
           if (!resp.ok) {
@@ -300,8 +308,11 @@ const server = http.createServer(async (req, res) => {
           }
           const text = (await resp.text()).trim();
           lastPreview = text.slice(0, 80).replace(/\s+/g, ' ');
-          newNodes = parseTextToNodes(text);
-          if (newNodes.length > 0) break;
+          const parsed = parseTextToNodes(text).filter((n) => n.host !== '0.0.0.0');
+          if (parsed.length > 0) {
+            newNodes = parsed;
+            break;
+          }
         }
       } else {
         newNodes = parseTextToNodes(input);
