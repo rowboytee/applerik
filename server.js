@@ -32,7 +32,8 @@ function saveServers(list) {
 }
 
 function decodeBase64Safe(str) {
-  const cleaned = str.replace(/\s+/g, '');
+  let cleaned = str.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  while (cleaned.length % 4 !== 0) cleaned += '=';
   try {
     const decoded = Buffer.from(cleaned, 'base64').toString('utf8');
     if (decoded.includes('://')) return decoded;
@@ -196,21 +197,31 @@ const server = http.createServer(async (req, res) => {
       if (!input) return sendJson(res, 400, { error: 'Пустой ввод' });
 
       let newNodes = [];
+      let lastPreview = '';
       if (input.startsWith('http://') || input.startsWith('https://')) {
-        const resp = await fetch(input, {
-          headers: { 'User-Agent': 'Happ/2.0 (NetGuardPanel)' }
-        });
-        if (!resp.ok) {
-          return sendJson(res, 400, { error: `Не удалось скачать подписку (HTTP ${resp.status})` });
+        const userAgents = ['v2rayNG/1.8.5', 'Happ/2.0', 'HiddifyNext/2.0.5', 'ClashMeta'];
+        for (const ua of userAgents) {
+          const resp = await fetch(input, {
+            headers: { 'User-Agent': ua, 'Accept': '*/*' },
+            redirect: 'follow'
+          });
+          if (!resp.ok) {
+            lastPreview = `HTTP ${resp.status}`;
+            continue;
+          }
+          const text = (await resp.text()).trim();
+          lastPreview = text.slice(0, 80).replace(/\s+/g, ' ');
+          newNodes = parseTextToNodes(text);
+          if (newNodes.length > 0) break;
         }
-        const text = await resp.text();
-        newNodes = parseTextToNodes(text);
       } else {
         newNodes = parseTextToNodes(input);
       }
 
       if (newNodes.length === 0) {
-        return sendJson(res, 400, { error: 'Не найдено валидных vless/vmess/trojan/ss ссылок' });
+        return sendJson(res, 400, {
+          error: `Не найдено ссылок (ответ: ${lastPreview || 'пусто'})`
+        });
       }
 
       const existing = loadServers();
