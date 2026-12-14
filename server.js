@@ -6,6 +6,108 @@ const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = path.join(__dirname, 'servers.json');
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || '').trim();
+const GITHUB_REPO = (process.env.GITHUB_REPO || 'rowboytee/applerik').trim();
+const GITHUB_BRANCH = 'data';
+
+let cachedServers = null;
+let lastGithubSha = null;
+
+async function githubApi(endpoint, options = {}) {
+  const url = `https://api.github.com/repos/${GITHUB_REPO}${endpoint}`;
+  const resp = await fetch(url, {
+    ...options,
+    headers: {
+      'Authorization': `Bearer ${GITHUB_TOKEN}`,
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'NetGuardPanel/1.0',
+      'Content-Type': 'application/json',
+      ...(options.headers || {})
+    }
+  });
+  return resp;
+}
+
+async function ensureDataBranch() {
+  const check = await githubApi(`/git/ref/heads/${GITHUB_BRANCH}`);
+  if (check.ok) return true;
+  const mainRef = await githubApi('/git/ref/heads/main');
+  if (!mainRef.ok) return false;
+  const mainJson = await mainRef.json();
+  const sha = mainJson.object && mainJson.object.sha;
+  if (!sha) return false;
+  const create = await githubApi('/git/refs', {
+    method: 'POST',
+    body: JSON.stringify({ ref: `refs/heads/${GITHUB_BRANCH}`, sha })
+  });
+  return create.ok;
+}
+
+async function loadServersAsync() {
+  if (cachedServers !== null) return cachedServers;
+
+  if (GITHUB_TOKEN) {
+    try {
+      const resp = await githubApi(`/contents/servers.json?ref=${GITHUB_BRANCH}`);
+      if (resp.ok) {
+        const json = await resp.json();
+        lastGithubSha = json.sha;
+        const content = Buffer.from(json.content, 'base64').toString('utf8');
+        cachedServers = JSON.parse(content);
+        return cachedServers;
+      }
+    } catch (e) {
+      console.error('GitHub load error:', e.message);
+    }
+  }
+
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      cachedServers = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      return cachedServers;
+    }
+  } catch {}
+  cachedServers = [];
+  return cachedServers;
+}
+
+async function saveServersAsync(list) {
+  cachedServers = list;
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(list, null, 2), 'utf8');
+  } catch {}
+
+  if (!GITHUB_TOKEN) return;
+  try {
+    await ensureDataBranch();
+    if (!lastGithubSha) {
+      const cur = await githubApi(`/contents/servers.json?ref=${GITHUB_BRANCH}`);
+      if (cur.ok) {
+        const curJson = await cur.json();
+        lastGithubSha = curJson.sha;
+      }
+    }
+    const body = {
+      message: `Update servers (${list.length})`,
+      content: Buffer.from(JSON.stringify(list, null, 2), 'utf8').toString('base64'),
+      branch: GITHUB_BRANCH
+    };
+    if (lastGithubSha) body.sha = lastGithubSha;
+    const put = await githubApi('/contents/servers.json', {
+      method: 'PUT',
+      body: JSON.stringify(body)
+    });
+    if (put.ok) {
+      const resJson = await put.json();
+      lastGithubSha = resJson.content && resJson.content.sha;
+    } else {
+      console.error('GitHub save failed:', put.status, await put.text());
+      lastGithubSha = null;
+    }
+  } catch (e) {
+    console.error('GitHub save error:', e.message);
+  }
+}
 const HTML_CANDIDATES = [
   path.join(__dirname, 'public', 'index.html'),
   path.join(__dirname, 'index.html')
@@ -16,19 +118,6 @@ function readIndexHtml() {
     if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
   }
   return '<h1>NetGuard Panel: index.html not found</h1>';
-}
-
-function loadServers() {
-  try {
-    if (!fs.existsSync(DATA_FILE)) return [];
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-  } catch {
-    return [];
-  }
-}
-
-function saveServers(list) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(list, null, 2), 'utf8');
 }
 
 function decodeBase64Safe(str) {
@@ -172,7 +261,7 @@ const server = http.createServer(async (req, res) => {
   // Always returns ALL servers in the panel because whitelist-bypass relays may block US/Render IPs
   // while working great from her mobile carrier — the phone itself pings & picks the fastest!
   if (req.method === 'GET' && pathname === '/sub') {
-    const servers = loadServers();
+    const servers = await loadServersAsync();
     const plain = servers.map((s) => s.rawUri).join('\n');
     const isRaw = parsedUrl.searchParams.get('raw') === '1';
     const payload = isRaw ? plain : Buffer.from(plain, 'utf8').toString('base64');
@@ -186,7 +275,7 @@ const server = http.createServer(async (req, res) => {
 
   // List servers
   if (req.method === 'GET' && pathname === '/api/servers') {
-    return sendJson(res, 200, { servers: loadServers() });
+    return sendJson(res, 200, { servers: await loadServersAsync() });
   }
 
   // Add server(s) or subscription URL
@@ -224,11 +313,11 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const existing = loadServers();
+      const existing = await loadServersAsync();
       const existingUris = new Set(existing.map((s) => s.rawUri));
       const uniqueNew = newNodes.filter((n) => !existingUris.has(n.rawUri));
       const merged = [...uniqueNew, ...existing];
-      saveServers(merged);
+      await saveServersAsync(merged);
 
       return sendJson(res, 200, { added: uniqueNew.length, total: merged.length, servers: merged });
     } catch (e) {
@@ -238,7 +327,7 @@ const server = http.createServer(async (req, res) => {
 
   // Check all servers (TCP ping)
   if (req.method === 'POST' && pathname === '/api/servers/check') {
-    const servers = loadServers();
+    const servers = await loadServersAsync();
     const now = new Date().toISOString();
     const checked = await Promise.all(
       servers.map(async (s) => {
@@ -252,25 +341,25 @@ const server = http.createServer(async (req, res) => {
       if (a.status !== 'online' && b.status === 'online') return 1;
       return (a.latencyMs ?? 99999) - (b.latencyMs ?? 99999);
     });
-    saveServers(checked);
+    await saveServersAsync(checked);
     return sendJson(res, 200, { servers: checked });
   }
 
   // Delete all offline servers
   if (req.method === 'POST' && pathname === '/api/servers/delete-offline') {
-    const servers = loadServers();
+    const servers = await loadServersAsync();
     const kept = servers.filter((s) => s.status !== 'offline');
     const removed = servers.length - kept.length;
-    saveServers(kept);
+    await saveServersAsync(kept);
     return sendJson(res, 200, { removed, servers: kept });
   }
 
   // Delete single server
   if (req.method === 'DELETE' && pathname.startsWith('/api/servers/')) {
     const id = pathname.slice('/api/servers/'.length);
-    const servers = loadServers();
+    const servers = await loadServersAsync();
     const kept = servers.filter((s) => s.id !== id);
-    saveServers(kept);
+    await saveServersAsync(kept);
     return sendJson(res, 200, { servers: kept });
   }
 
