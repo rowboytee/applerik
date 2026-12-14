@@ -1,5 +1,41 @@
 [
   {
+    "id": "4b816f67-2a04-40aa-8bd2-79fb4bdd1016",
+    "protocol": "vless",
+    "name": "📱 Белые списки 1",
+    "host": "87.242.127.41",
+    "port": 443,
+    "rawUri": "vless://29e650db-46a5-4d6b-a349-4006bcd5a6ab@87.242.127.41:443?encryption=none&flow=xtls-rprx-vision&type=tcp&security=tls&sni=87.242.127.41&fp=firefox&alpn=h2%2Chttp%2F1.1#%F0%9F%93%B1%20%D0%91%D0%B5%D0%BB%D1%8B%D0%B5%20%D1%81%D0%BF%D0%B8%D1%81%D0%BA%D0%B8%201",
+    "status": "unknown",
+    "latencyMs": null,
+    "lastChecked": null,
+    "addedAt": "2026-12-14T19:28:36.648Z"
+  },
+  {
+    "id": "6c15217f-ebda-42a8-a6b1-07c88097968e",
+    "protocol": "vless",
+    "name": "📱 Белые списки 2",
+    "host": "87.242.127.63",
+    "port": 443,
+    "rawUri": "vless://29e650db-46a5-4d6b-a349-4006bcd5a6ab@87.242.127.63:443?encryption=none&flow=xtls-rprx-vision&type=tcp&security=tls&sni=87.242.127.63&fp=firefox&alpn=h2%2Chttp%2F1.1#%F0%9F%93%B1%20%D0%91%D0%B5%D0%BB%D1%8B%D0%B5%20%D1%81%D0%BF%D0%B8%D1%81%D0%BA%D0%B8%202",
+    "status": "unknown",
+    "latencyMs": null,
+    "lastChecked": null,
+    "addedAt": "2026-12-14T19:28:36.648Z"
+  },
+  {
+    "id": "a1851fe5-1e71-4abb-be9e-8c5eb8ab3c0a",
+    "protocol": "vless",
+    "name": "📱 Белые списки 3",
+    "host": "194.55.239.196",
+    "port": 8443,
+    "rawUri": "vless://29e650db-46a5-4d6b-a349-4006bcd5a6ab@194.55.239.196:8443?encryption=none&flow=xtls-rprx-vision&type=tcp&security=tls&sni=194.55.239.196&fp=firefox&alpn=http%2F1.1#%F0%9F%93%B1%20%D0%91%D0%B5%D0%BB%D1%8B%D0%B5%20%D1%81%D0%BF%D0%B8%D1%81%D0%BA%D0%B8%203",
+    "status": "unknown",
+    "latencyMs": null,
+    "lastChecked": null,
+    "addedAt": "2026-12-14T19:28:36.648Z"
+  },
+  {
     "id": "38a62caa-ab94-4379-a90f-5037f7b94754",
     "protocol": "vless",
     "name": "🇳🇱 №13 LTE x8 трафик",
