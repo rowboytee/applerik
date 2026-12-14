@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: netguard-admin-panel
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js

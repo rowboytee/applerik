@@ -1,0 +1,273 @@
+const http = require('http');
+const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const DATA_FILE = path.join(__dirname, 'servers.json');
+const HTML_CANDIDATES = [
+  path.join(__dirname, 'public', 'index.html'),
+  path.join(__dirname, 'index.html')
+];
+
+function readIndexHtml() {
+  for (const p of HTML_CANDIDATES) {
+    if (fs.existsSync(p)) return fs.readFileSync(p, 'utf8');
+  }
+  return '<h1>NetGuard Panel: index.html not found</h1>';
+}
+
+function loadServers() {
+  try {
+    if (!fs.existsSync(DATA_FILE)) return [];
+    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  } catch {
+    return [];
+  }
+}
+
+function saveServers(list) {
+  fs.writeFileSync(DATA_FILE, JSON.stringify(list, null, 2), 'utf8');
+}
+
+function decodeBase64Safe(str) {
+  const cleaned = str.replace(/\s+/g, '');
+  try {
+    const decoded = Buffer.from(cleaned, 'base64').toString('utf8');
+    if (decoded.includes('://')) return decoded;
+  } catch {}
+  return str;
+}
+
+function parseSingleUri(rawUri) {
+  const uri = rawUri.trim();
+  if (!uri) return null;
+
+  try {
+    if (uri.startsWith('vmess://')) {
+      const b64 = uri.slice('vmess://'.length);
+      const json = JSON.parse(Buffer.from(b64, 'base64').toString('utf8'));
+      if (!json.add) return null;
+      return {
+        id: crypto.randomUUID(),
+        protocol: 'vmess',
+        name: json.ps || `${json.add}:${json.port || 443}`,
+        host: json.add,
+        port: Number(json.port) || 443,
+        rawUri: uri,
+        status: 'unknown',
+        latencyMs: null,
+        lastChecked: null,
+        addedAt: new Date().toISOString()
+      };
+    }
+
+    if (
+      uri.startsWith('vless://') ||
+      uri.startsWith('trojan://') ||
+      uri.startsWith('ss://')
+    ) {
+      const u = new URL(uri);
+      const protocol = u.protocol.replace(':', '');
+      const host = u.hostname;
+      const port = Number(u.port) || (protocol === 'ss' ? 8388 : 443);
+      const name = u.hash ? decodeURIComponent(u.hash.slice(1)) : `${host}:${port}`;
+      return {
+        id: crypto.randomUUID(),
+        protocol,
+        name: name || `${host}:${port}`,
+        host,
+        port,
+        rawUri: uri,
+        status: 'unknown',
+        latencyMs: null,
+        lastChecked: null,
+        addedAt: new Date().toISOString()
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function parseTextToNodes(text) {
+  const decoded =
+    text.includes('vless://') ||
+    text.includes('vmess://') ||
+    text.includes('trojan://') ||
+    text.includes('ss://')
+      ? text
+      : decodeBase64Safe(text);
+
+  return decoded
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map(parseSingleUri)
+    .filter(Boolean);
+}
+
+function testTcp(host, port, timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const socket = new net.Socket();
+    let done = false;
+
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolve(ok ? { status: 'online', latencyMs: Date.now() - start } : { status: 'offline', latencyMs: null });
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+    socket.connect(port, host);
+  });
+}
+
+async function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (chunk) => (data += chunk));
+    req.on('end', () => resolve(data));
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*'
+  });
+  res.end(JSON.stringify(obj));
+}
+
+const server = http.createServer(async (req, res) => {
+  const parsedUrl = new URL(req.url, `http://${req.headers.host}`);
+  const pathname = parsedUrl.pathname;
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type'
+    });
+    return res.end();
+  }
+
+  // Serve UI
+  if (req.method === 'GET' && pathname === '/') {
+    const html = readIndexHtml();
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(html);
+  }
+
+  // Subscription endpoint for the Android app (Happ/Inci/v2rayNG compatible)
+  if (req.method === 'GET' && pathname === '/sub') {
+    const servers = loadServers();
+    const online = servers.filter((s) => s.status === 'online');
+    const activeList = online.length > 0 ? online : servers.filter((s) => s.status !== 'offline');
+    const plain = activeList.map((s) => s.rawUri).join('\n');
+    const isRaw = parsedUrl.searchParams.get('raw') === '1';
+    const payload = isRaw ? plain : Buffer.from(plain, 'utf8').toString('base64');
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Profile-Title': 'NetGuard Panel',
+      'Profile-Update-Interval': '1'
+    });
+    return res.end(payload);
+  }
+
+  // List servers
+  if (req.method === 'GET' && pathname === '/api/servers') {
+    return sendJson(res, 200, { servers: loadServers() });
+  }
+
+  // Add server(s) or subscription URL
+  if (req.method === 'POST' && pathname === '/api/servers/add') {
+    try {
+      const body = JSON.parse(await readBody(req));
+      const input = (body.input || '').trim();
+      if (!input) return sendJson(res, 400, { error: 'Пустой ввод' });
+
+      let newNodes = [];
+      if (input.startsWith('http://') || input.startsWith('https://')) {
+        const resp = await fetch(input, {
+          headers: { 'User-Agent': 'Happ/2.0 (NetGuardPanel)' }
+        });
+        if (!resp.ok) {
+          return sendJson(res, 400, { error: `Не удалось скачать подписку (HTTP ${resp.status})` });
+        }
+        const text = await resp.text();
+        newNodes = parseTextToNodes(text);
+      } else {
+        newNodes = parseTextToNodes(input);
+      }
+
+      if (newNodes.length === 0) {
+        return sendJson(res, 400, { error: 'Не найдено валидных vless/vmess/trojan/ss ссылок' });
+      }
+
+      const existing = loadServers();
+      const existingUris = new Set(existing.map((s) => s.rawUri));
+      const uniqueNew = newNodes.filter((n) => !existingUris.has(n.rawUri));
+      const merged = [...uniqueNew, ...existing];
+      saveServers(merged);
+
+      return sendJson(res, 200, { added: uniqueNew.length, total: merged.length, servers: merged });
+    } catch (e) {
+      return sendJson(res, 500, { error: e.message });
+    }
+  }
+
+  // Check all servers (TCP ping)
+  if (req.method === 'POST' && pathname === '/api/servers/check') {
+    const servers = loadServers();
+    const now = new Date().toISOString();
+    const checked = await Promise.all(
+      servers.map(async (s) => {
+        const result = await testTcp(s.host, s.port);
+        return { ...s, ...result, lastChecked: now };
+      })
+    );
+    // Sort: online first (fastest to slowest), then offline
+    checked.sort((a, b) => {
+      if (a.status === 'online' && b.status !== 'online') return -1;
+      if (a.status !== 'online' && b.status === 'online') return 1;
+      return (a.latencyMs ?? 99999) - (b.latencyMs ?? 99999);
+    });
+    saveServers(checked);
+    return sendJson(res, 200, { servers: checked });
+  }
+
+  // Delete all offline servers
+  if (req.method === 'POST' && pathname === '/api/servers/delete-offline') {
+    const servers = loadServers();
+    const kept = servers.filter((s) => s.status !== 'offline');
+    const removed = servers.length - kept.length;
+    saveServers(kept);
+    return sendJson(res, 200, { removed, servers: kept });
+  }
+
+  // Delete single server
+  if (req.method === 'DELETE' && pathname.startsWith('/api/servers/')) {
+    const id = pathname.slice('/api/servers/'.length);
+    const servers = loadServers();
+    const kept = servers.filter((s) => s.id !== id);
+    saveServers(kept);
+    return sendJson(res, 200, { servers: kept });
+  }
+
+  res.writeHead(404);
+  res.end('Not found');
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`NetGuard Admin Panel running at http://localhost:${PORT}`);
+  console.log(`Subscription URL for app: http://localhost:${PORT}/sub`);
+});

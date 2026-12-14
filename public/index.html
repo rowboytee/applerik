@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetGuard — Панель серверов</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0a0d14;
+      color: #f1f5f9;
+      padding: 24px 16px;
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    h1 { font-size: 24px; margin-bottom: 6px; }
+    .sub-hint { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+    .card {
+      background: #131824;
+      border: 1px solid #1f2937;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 16px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stat-box {
+      background: #131824;
+      border: 1px solid #1f2937;
+      border-radius: 14px;
+      padding: 14px;
+      text-align: center;
+    }
+    .stat-val { font-size: 24px; font-weight: 700; }
+    .stat-lbl { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+    .green { color: #22c55e; }
+    .red { color: #ef4444; }
+    .blue { color: #3b82f6; }
+
+    textarea {
+      width: 100%;
+      min-height: 78px;
+      background: #0a0d14;
+      border: 1px solid #2a3447;
+      border-radius: 12px;
+      color: #fff;
+      padding: 12px;
+      font-family: monospace;
+      font-size: 12px;
+      resize: vertical;
+      margin-bottom: 10px;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    button:hover { opacity: 0.9; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary { background: #3b82f6; color: #fff; }
+    .btn-green { background: #22c55e; color: #052e16; }
+    .btn-red { background: #ef4444; color: #fff; }
+    .btn-ghost { background: #1e2638; color: #cbd5e1; }
+
+    .sub-url-box {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      background: #0a0d14;
+      border: 1px solid #2a3447;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .sub-url-box code {
+      flex: 1;
+      font-size: 12px;
+      color: #93c5fd;
+      word-break: break-all;
+    }
+
+    .server-list { display: flex; flex-direction: column; gap: 10px; }
+    .server-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #0f1420;
+      border: 1px solid #1f2937;
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .server-item.offline { border-color: rgba(239, 68, 68, 0.35); opacity: 0.85; }
+    .server-item.online { border-color: rgba(34, 197, 94, 0.35); }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    }
+    .dot.online { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+    .dot.offline { background: #ef4444; }
+    .dot.unknown { background: #64748b; }
+    .srv-info { flex: 1; min-width: 0; }
+    .srv-name { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .srv-meta { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .badge {
+      font-size: 11px; font-weight: 600; padding: 4px 8px; border-radius: 8px; white-space: nowrap;
+    }
+    .badge.online { background: rgba(34,197,94,.15); color: #4ade80; }
+    .badge.offline { background: rgba(239,68,68,.15); color: #f87171; }
+    .badge.unknown { background: rgba(100,116,139,.2); color: #cbd5e1; }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px;
+      background: #1e293b; color: #fff; padding: 10px 16px;
+      border-radius: 10px; border: 1px solid #334155; font-size: 13px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <h1>NetGuard — Панель серверов</h1>
+  <p class="sub-hint">Добавляй VLESS / подписки, проверяй статус и удаляй неактивные в один клик.</p>
+
+  <div class="stats">
+    <div class="stat-box">
+      <div class="stat-val blue" id="statTotal">0</div>
+      <div class="stat-lbl">Всего серверов</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val green" id="statOnline">0</div>
+      <div class="stat-lbl">Активных</div>
+    </div>
+    <div class="stat-box">
+      <div class="stat-val red" id="statOffline">0</div>
+      <div class="stat-lbl">Неактивных</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-size:13px; color:#cbd5e1; font-weight:600;">Ссылка подписки для приложения девушки</div>
+    <div class="sub-url-box">
+      <code id="subUrl"></code>
+      <button class="btn-ghost" onclick="copySubUrl()">Копировать</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <textarea id="addInput" placeholder="Вставь сюда vless://... (можно сразу много строк) или ссылку на подписку Happ / Inci (https://...)"></textarea>
+    <div class="row">
+      <button class="btn-primary" onclick="addServers()">+ Добавить</button>
+      <button class="btn-green" id="btnCheck" onclick="checkAll()">Проверить все</button>
+      <button class="btn-red" onclick="deleteOffline()">Удалить неактивные</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="server-list" id="serverList">
+      <div style="color:#64748b; font-size:13px; text-align:center; padding:16px;">Загрузка...</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const subUrl = `${location.origin}/sub`;
+    document.getElementById('subUrl').textContent = subUrl;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => (t.style.display = 'none'), 2500);
+    }
+
+    function copySubUrl() {
+      navigator.clipboard.writeText(subUrl);
+      showToast('Ссылка подписки скопирована');
+    }
+
+    function render(servers) {
+      const total = servers.length;
+      const online = servers.filter(s => s.status === 'online').length;
+      const offline = servers.filter(s => s.status === 'offline').length;
+      document.getElementById('statTotal').textContent = total;
+      document.getElementById('statOnline').textContent = online;
+      document.getElementById('statOffline').textContent = offline;
+
+      const list = document.getElementById('serverList');
+      if (!total) {
+        list.innerHTML = '<div style="color:#64748b; font-size:13px; text-align:center; padding:16px;">Серверов пока нет. Вставь VLESS или ссылку подписки выше.</div>';
+        return;
+      }
+
+      list.innerHTML = servers.map(s => {
+        const badgeText = s.status === 'online'
+          ? `${s.latencyMs} мс`
+          : s.status === 'offline' ? 'Неактивен' : 'Не проверен';
+        return `
+          <div class="server-item ${s.status}">
+            <div class="dot ${s.status}"></div>
+            <div class="srv-info">
+              <div class="srv-name">${escapeHtml(s.name)}</div>
+              <div class="srv-meta">${s.protocol.toUpperCase()} • ${escapeHtml(s.host)}:${s.port}</div>
+            </div>
+            <span class="badge ${s.status}">${badgeText}</span>
+            <button class="btn-ghost" onclick="deleteOne('${s.id}')">✕</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function load() {
+      const res = await fetch('/api/servers');
+      const data = await res.json();
+      render(data.servers || []);
+    }
+
+    async function addServers() {
+      const el = document.getElementById('addInput');
+      const input = el.value.trim();
+      if (!input) return;
+      const res = await fetch('/api/servers/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ input })
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.error || 'Ошибка добавления');
+      el.value = '';
+      render(data.servers);
+      showToast(`Добавлено: ${data.added}`);
+    }
+
+    async function checkAll() {
+      const btn = document.getElementById('btnCheck');
+      btn.disabled = true;
+      btn.textContent = 'Проверяю...';
+      try {
+        const res = await fetch('/api/servers/check', { method: 'POST' });
+        const data = await res.json();
+        render(data.servers);
+        showToast('Проверка завершена');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Проверить все';
+      }
+    }
+
+    async function deleteOffline() {
+      const res = await fetch('/api/servers/delete-offline', { method: 'POST' });
+      const data = await res.json();
+      render(data.servers);
+      showToast(`Удалено неактивных: ${data.removed}`);
+    }
+
+    async function deleteOne(id) {
+      const res = await fetch(`/api/servers/${id}`, { method: 'DELETE' });
+      const data = await res.json();
+      render(data.servers);
+      showToast('Сервер удалён');
+    }
+
+    load();
+  </script>
+</body>
+</html>
